@@ -3,11 +3,82 @@ import type { AppContext, AppAuthContext, UserAuthContext } from "../context.js"
 import { ApiError, mapKernelDenyToApiError } from "../errors/api-error.js";
 import { authorize, filterClaimsBySensitivity, filterClaimsBySharingPolicy } from "@memory-layer/protocol/src/authorization/engine.js";
 import type { AuthorizationRequest } from "@memory-layer/protocol/src/authorization/types.js";
-import type { ClaimCategory, Sensitivity, UserMemoryAction } from "@memory-layer/protocol/src/memory/types.js";
+import type { ClaimCategory, Sensitivity, UserMemoryAction, ClaimState } from "@memory-layer/protocol/src/memory/types.js";
 import { checkRateLimit } from "../middleware/rate-limit.js";
+
+function stateToConfidence(state: ClaimState): "high" | "medium" | "low" {
+  switch (state) {
+    case "DECLARED":
+    case "SUPPORTED":
+      return "high";
+    case "OBSERVED":
+      return "medium";
+    default:
+      return "low";
+  }
+}
 
 export function makeClaimHandlers(ctx: AppContext) {
   return {
+    list: async (c: Context) => {
+      const auth = c.get("auth") as AppAuthContext;
+      const requestId = c.get("requestId");
+
+      const authRequest: AuthorizationRequest = {
+        credential_id: `cred_${auth.bindingId}`,
+        binding_id: auth.bindingId,
+        binding_revision: auth.bindingRevision,
+        capability: "read_claims",
+        categories: auth.grant.data_policy.read.categories as ClaimCategory[],
+        max_sensitivity: auth.grant.data_policy.read.sensitivity_ceiling as Sensitivity,
+        purpose: null,
+      };
+
+      const decision = authorize(authRequest, auth.binding, auth.grant);
+      if (decision.decision === "DENY") {
+        throw mapKernelDenyToApiError(decision.reason, requestId);
+      }
+
+      const categoryParam = c.req.query("category");
+      const categories = categoryParam
+        ? (categoryParam.split(",") as ClaimCategory[]).filter((cat) => decision.effective_categories.includes(cat))
+        : decision.effective_categories;
+
+      const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10) || 50, 200);
+      const offset = parseInt(c.req.query("offset") ?? "0", 10) || 0;
+
+      const claims = await ctx.stores.claims.getClaims(auth.passportId, {
+        categories,
+        sensitivity_ceiling: decision.effective_sensitivity_ceiling,
+        limit,
+        offset,
+      });
+
+      const sensFiltered = filterClaimsBySensitivity(claims, decision.effective_sensitivity_ceiling);
+      const policyFiltered = filterClaimsBySharingPolicy(sensFiltered, auth.bindingId, decision.effective_sensitivity_ceiling);
+
+      return c.json({
+        data: {
+          items: policyFiltered.map((claim) => ({
+            id: claim.id,
+            subject: claim.subject,
+            predicate: claim.predicate,
+            value: claim.value,
+            category: claim.category,
+            state: claim.state,
+            sensitivity: claim.sensitivity,
+            confidence_band: stateToConfidence(claim.state),
+            created_at: claim.created_at,
+            updated_at: claim.updated_at,
+          })),
+          limit,
+          offset,
+          total: policyFiltered.length,
+        },
+        meta: { request_id: requestId, policy_version: "v0.1.0" },
+      });
+    },
+
     get: async (c: Context) => {
       const auth = c.get("auth") as AppAuthContext;
       const requestId = c.get("requestId");
