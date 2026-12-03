@@ -42,6 +42,7 @@ Memory Layer fixes this.
 |---|---|---|---|
 | Cross-app | No — siloed per platform | Developer-owned | User-owned, any app |
 | Emotional context | No | No | Sentiment, frustration, engagement |
+| Permission scopes | No | No | Apps request access, users approve |
 | Output format | Raw facts | Embeddings | Natural language understanding |
 | Data ownership | Platform owns it | Developer owns it | **User** owns it |
 
@@ -128,7 +129,63 @@ const context = await codeProfile.contextForAI();
 // The code assistant now knows to use concrete examples.
 ```
 
-## API
+## Permission Scopes (Memory Passport)
+
+Apps request access to specific memory categories. Users approve or deny.
+
+```typescript
+import { PermissionManager, ALL_SCOPES } from "@memory-layer/core";
+
+const perms = new PermissionManager(store, "nitish");
+
+// App requests access
+await perms.requestAccess({
+  appId: "code-assistant",
+  appName: "CodeAssist",
+  scopes: ["skills", "emotional_patterns", "history"],
+  reason: "To personalize coding help",
+});
+
+// User approves
+await perms.approve("code-assistant", ["skills", "emotional_patterns", "history"]);
+
+// App gets scoped context — only what the user allowed
+const approved = await perms.getApprovedScopes("code-assistant");
+const context = await profile.contextForAI({ scopes: approved });
+// → Only skills, emotional patterns, and history. No preferences or goals.
+
+// User can revoke anytime
+await perms.revoke("code-assistant", ["emotional_patterns"]);
+```
+
+**5 scopes:** `skills`, `preferences`, `goals`, `emotional_patterns`, `history`
+
+## How It Works
+
+```
+Your AI app
+    ↓
+@memory-layer/core         ← SDK: MemoryStore + UserProfile + PermissionManager
+    ↓
+Memory Layer API           ← authentication, validation, rate limiting
+    ↓
+Protocol Kernel            ← authorization, ingestion, context pipeline
+    ↓
+Postgres                   ← durable storage
+```
+
+The SDK is intentionally thin. It translates developer intent into HTTP requests. All security decisions — authorization, sensitivity enforcement, passport isolation — happen in the protocol kernel, server-side. The SDK cannot bypass them.
+
+## What the Protocol Enforces
+
+- **Passport isolation** — each user's data is completely isolated. One user can never access another's memory, even through the same application.
+- **Binding authorization** — each application can only access what the user explicitly allowed.
+- **Grant enforcement** — capabilities, categories, and sensitivity ceilings are checked on every request.
+- **Evidence trail** — every observation is backed by evidence. The system knows what was observed, when, how, and by which application.
+- **Deduplication** — duplicate observations strengthen existing claims instead of creating duplicates.
+- **Claim lifecycle** — observations become claims through a pipeline. Claims can be confirmed, corrected, disputed, or deleted by the user.
+
+## API Reference
 
 ### `MemoryStore`
 
@@ -191,6 +248,9 @@ const context = await profile.contextForAI();
 const traitsOnly = await profile.contextForAI({ include: ["traits"] });
 const emotionsAndGoals = await profile.contextForAI({ include: ["emotions", "goals"] });
 
+// Scoped by permissions:
+const scoped = await profile.contextForAI({ scopes: ["skills", "history"] });
+
 // Limit length:
 const short = await profile.contextForAI({ maxLength: 200 });
 ```
@@ -214,6 +274,23 @@ const summary = await profile.getEmotionalSummary();
 // }
 ```
 
+### `PermissionManager`
+
+Manages permission grants per user per app.
+
+```typescript
+const perms = new PermissionManager(store, userId);
+
+await perms.requestAccess({ appId, scopes, appName?, reason? });
+await perms.approve(appId, scopes, expiresAt?);
+await perms.deny(appId, scopes);
+await perms.revoke(appId, scopes?);       // omit scopes to revoke all
+await perms.hasAccess(appId, scope);       // boolean, checks expiry
+await perms.getApprovedScopes(appId);      // PermissionScope[]
+await perms.getGrants(appId);              // PermissionGrant[]
+await perms.listApps();                    // all connected apps
+```
+
 ### Adapters
 
 | Adapter | Use case |
@@ -232,6 +309,26 @@ const store = new MemoryStore({ adapter, appId: "my-app" });
 
 Run `MIGRATION_SQL` against your Supabase project to create the required table and indexes.
 
+## Architecture
+
+```
+┌─────────────────────────────────────────────────┐
+│               PermissionManager                  │
+│     requestAccess · approve · deny · revoke      │
+├─────────────────────────────────────────────────┤
+│                   UserProfile                    │
+│  trackInteraction · setTrait · contextForAI      │
+├─────────────────────────────────────────────────┤
+│                   MemoryStore                    │
+│          get · set · delete · list · clear        │
+├─────────────────────────────────────────────────┤
+│                    Adapter                       │
+│         InMemoryAdapter │ SupabaseAdapter         │
+└─────────────────────────────────────────────────┘
+```
+
+Memories are scoped by `userId` and shared across apps. Each memory is tagged with the `appId` that wrote it, but readable by any app — cross-app memory by design.
+
 ## Demo
 
 Run the interactive cross-app demo locally:
@@ -245,33 +342,20 @@ npm run demo
 
 Open `http://localhost:3210`:
 
-1. **TutorAI** — Walk through a Python lesson. Give feedback on each topic. Get frustrated with recursion.
-2. **CodeAssist** — Open the code assistant with the same user ID. It has *never seen your tutor sessions* — but it immediately knows your learning style, what frustrated you, and shows you recursion with actual code.
+1. **TutorAI** — Walk through a Python lesson. Approve memory access via the Memory Passport consent screen. Give feedback on each topic. Get frustrated with recursion.
+2. **CodeAssist** — Open the code assistant with the same user ID. Approve its own memory access. It has *never seen your tutor sessions* — but it immediately knows your learning style, what frustrated you, and shows you recursion with actual code.
 
 ## Development
 
 ```bash
-npm test          # run tests (61 tests)
+npm test          # run tests (96 tests)
 npm run typecheck # type checking
 npm run build     # build with tsup (ESM + CJS + .d.ts)
 ```
 
-## Architecture
+## Origin
 
-```
-┌─────────────────────────────────────────────────┐
-│                   UserProfile                    │
-│  trackInteraction · setTrait · contextForAI      │
-├─────────────────────────────────────────────────┤
-│                   MemoryStore                    │
-│          get · set · delete · list · clear        │
-├─────────────────────────────────────────────────┤
-│                    Adapter                       │
-│         InMemoryAdapter │ SupabaseAdapter         │
-└─────────────────────────────────────────────────┘
-```
-
-Memories are scoped by `userId` and shared across apps. Each memory is tagged with the `appId` that wrote it, but readable by any app — cross-app memory by design.
+Extracted from [SensAI](https://github.com/laknanitish2110-sudo/Ai-Builds), an emotion-aware AI education platform. The memory module there proved the concept — this repo makes it universal.
 
 ## License
 
