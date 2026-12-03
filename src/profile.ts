@@ -129,30 +129,50 @@ export class UserProfile {
   }
 
   async contextForAI(options: ContextOptions = {}): Promise<string> {
-    const include = options.include ?? [
-      "traits",
-      "emotions",
-      "history",
-      "goals",
-    ];
+    let sections: string[];
+    let traitCategories: ("skill" | "preference")[] | undefined;
+
+    if (options.scopes) {
+      sections = [];
+      traitCategories = [];
+      for (const scope of options.scopes) {
+        if (scope === "skills") {
+          if (!sections.includes("traits")) sections.push("traits");
+          traitCategories.push("skill");
+        } else if (scope === "preferences") {
+          if (!sections.includes("traits")) sections.push("traits");
+          traitCategories.push("preference");
+        } else if (scope === "goals") {
+          sections.push("goals");
+        } else if (scope === "emotional_patterns") {
+          sections.push("emotions");
+        } else if (scope === "history") {
+          sections.push("history");
+        }
+      }
+      if (traitCategories.length === 0) traitCategories = undefined;
+    } else {
+      sections = options.include ?? ["traits", "emotions", "history", "goals"];
+    }
+
     const parts: string[] = [];
 
-    if (include.includes("traits")) {
-      const traitSection = await this.buildTraitContext(options.appId);
+    if (sections.includes("traits")) {
+      const traitSection = await this.buildTraitContext(options.appId, traitCategories);
       if (traitSection) parts.push(traitSection);
     }
 
-    if (include.includes("emotions")) {
+    if (sections.includes("emotions")) {
       const emotionSection = await this.buildEmotionalContext();
       if (emotionSection) parts.push(emotionSection);
     }
 
-    if (include.includes("history")) {
+    if (sections.includes("history")) {
       const historySection = await this.buildHistoryContext(options.appId);
       if (historySection) parts.push(historySection);
     }
 
-    if (include.includes("goals")) {
+    if (sections.includes("goals")) {
       const goalSection = await this.buildGoalContext();
       if (goalSection) parts.push(goalSection);
     }
@@ -181,18 +201,22 @@ export class UserProfile {
     return traits;
   }
 
-  private async buildTraitContext(appId?: string): Promise<string> {
+  private async buildTraitContext(
+    appId?: string,
+    categories?: ("skill" | "preference")[],
+  ): Promise<string> {
     const traits = await this.getTraits();
     if (traits.size === 0) return "";
 
+    const allowedCategories = categories ?? ["skill", "preference"];
     const preferences: string[] = [];
     const skills: string[] = [];
 
     for (const [name, trait] of traits) {
       const label = name.replace(/_/g, " ");
-      if (trait.category === "preference") {
+      if (trait.category === "preference" && allowedCategories.includes("preference")) {
         preferences.push(`${label}: ${trait.value}`);
-      } else if (trait.category === "skill") {
+      } else if (trait.category === "skill" && allowedCategories.includes("skill")) {
         const level =
           typeof trait.confidence === "number"
             ? trait.confidence > 0.7

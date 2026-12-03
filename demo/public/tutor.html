@@ -251,6 +251,118 @@
     }
     .session-end a:hover { background: #1d4ed8; }
 
+    /* --- Consent screen --- */
+    .consent-screen {
+      max-width: 440px;
+      margin: 40px auto;
+      padding: 0 16px;
+      animation: fadeUp 0.4s ease;
+    }
+    .consent-card {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 20px;
+      padding: 32px 28px;
+      text-align: center;
+    }
+    .consent-passport {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: linear-gradient(135deg, #1e293b, #334155);
+      color: white;
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      margin-bottom: 20px;
+    }
+    .consent-passport .shield { font-size: 0.85rem; }
+    .consent-app-icon {
+      width: 56px;
+      height: 56px;
+      background: var(--accent);
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-size: 24px;
+      margin: 0 auto 12px;
+    }
+    .consent-card h2 {
+      font-size: 1.1rem;
+      margin-bottom: 4px;
+    }
+    .consent-card .subtitle {
+      color: var(--muted);
+      font-size: 0.82rem;
+      margin-bottom: 24px;
+    }
+    .scope-list {
+      text-align: left;
+      margin-bottom: 24px;
+    }
+    .scope-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      transition: background 0.1s;
+    }
+    .scope-item:hover { background: #fafaf9; }
+    .scope-item input[type="checkbox"] {
+      margin-top: 3px;
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .scope-item .scope-info { flex: 1; }
+    .scope-item .scope-name {
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+    .scope-item .scope-desc {
+      font-size: 0.75rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+    .consent-actions {
+      display: flex;
+      gap: 10px;
+    }
+    .consent-actions button {
+      flex: 1;
+      padding: 12px;
+      border-radius: 12px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      transition: all 0.15s;
+    }
+    .btn-allow {
+      background: var(--accent);
+      color: white;
+    }
+    .btn-allow:hover { background: var(--accent-dark); }
+    .btn-deny {
+      background: var(--bg);
+      color: var(--muted);
+      border: 1px solid var(--border) !important;
+    }
+    .btn-deny:hover { background: #f5f5f4; }
+    .consent-footer {
+      margin-top: 16px;
+      font-size: 0.7rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
     .step-counter {
       text-align: center;
       font-size: 0.72rem;
@@ -291,6 +403,45 @@
     <button class="start-btn" onclick="startSession()">Begin Lesson</button>
   </div>
 
+  <div id="consent" class="consent-screen" style="display:none">
+    <div class="consent-card">
+      <div class="consent-passport"><span class="shield">&#x1f6e1;</span> Memory Passport</div>
+      <div class="consent-app-icon">T</div>
+      <h2>TutorAI wants to access your memory</h2>
+      <p class="subtitle">This app is requesting access to parts of your Memory Passport to personalize your experience.</p>
+      <div class="scope-list" id="scopeList">
+        <label class="scope-item">
+          <input type="checkbox" checked data-scope="skills" />
+          <div class="scope-info"><div class="scope-name">Skills</div><div class="scope-desc">Your skill levels and competencies across topics</div></div>
+        </label>
+        <label class="scope-item">
+          <input type="checkbox" checked data-scope="preferences" />
+          <div class="scope-info"><div class="scope-name">Preferences</div><div class="scope-desc">Learning style, communication preferences</div></div>
+        </label>
+        <label class="scope-item">
+          <input type="checkbox" checked data-scope="goals" />
+          <div class="scope-info"><div class="scope-name">Goals</div><div class="scope-desc">Your current learning and career goals</div></div>
+        </label>
+        <label class="scope-item">
+          <input type="checkbox" checked data-scope="emotional_patterns" />
+          <div class="scope-info"><div class="scope-name">Emotional Patterns</div><div class="scope-desc">Frustration triggers, engagement levels, sentiment</div></div>
+        </label>
+        <label class="scope-item">
+          <input type="checkbox" checked data-scope="history" />
+          <div class="scope-info"><div class="scope-name">History</div><div class="scope-desc">Recent topics and learning breakthroughs</div></div>
+        </label>
+      </div>
+      <div class="consent-actions">
+        <button class="btn-deny" onclick="denyConsent()">Deny All</button>
+        <button class="btn-allow" onclick="approveConsent()">Allow Selected</button>
+      </div>
+      <div class="consent-footer">
+        You can revoke access at any time. Your data stays yours.<br/>
+        Powered by <strong>Memory Passport</strong> protocol.
+      </div>
+    </div>
+  </div>
+
   <div id="chat" class="chat-container" style="display:none">
     <div class="progress-bar"><div class="progress-fill" id="progress" style="width:0%"></div></div>
     <div id="messages"></div>
@@ -306,10 +457,52 @@
       userId = document.getElementById('userId').value.trim();
       if (!userId) return;
       document.getElementById('setup').style.display = 'none';
-      document.getElementById('chat').style.display = 'block';
       document.getElementById('userBadge').textContent = userId;
       document.getElementById('userBadge').style.display = 'block';
+
+      // Request permission scopes, then show consent screen
+      fetch(`/api/permissions/${encodeURIComponent(userId)}/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          appId: 'tutor-app',
+          appName: 'TutorAI',
+          scopes: ['skills', 'preferences', 'goals', 'emotional_patterns', 'history'],
+          reason: 'To personalize your tutoring experience and remember your progress',
+        }),
+      }).then(() => {
+        document.getElementById('consent').style.display = 'block';
+      });
+    }
+
+    async function approveConsent() {
+      const checked = [...document.querySelectorAll('#scopeList input:checked')].map(el => el.dataset.scope);
+      if (checked.length === 0) return denyConsent();
+
+      await fetch(`/api/permissions/${encodeURIComponent(userId)}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appId: 'tutor-app', scopes: checked }),
+      });
+
+      document.getElementById('consent').style.display = 'none';
+      document.getElementById('chat').style.display = 'block';
       resetUser().then(() => runStep(1));
+    }
+
+    function denyConsent() {
+      fetch(`/api/permissions/${encodeURIComponent(userId)}/deny`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          appId: 'tutor-app',
+          scopes: ['skills', 'preferences', 'goals', 'emotional_patterns', 'history'],
+        }),
+      }).then(() => {
+        document.getElementById('consent').style.display = 'none';
+        document.getElementById('chat').style.display = 'block';
+        resetUser().then(() => runStep(1));
+      });
     }
 
     async function resetUser() {

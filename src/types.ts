@@ -34,6 +34,41 @@ export interface SetOptions {
   appId?: string;
 }
 
+// --- Permission scopes ---
+
+export type PermissionScope =
+  | "skills"
+  | "preferences"
+  | "goals"
+  | "emotional_patterns"
+  | "history";
+
+export const ALL_SCOPES: readonly PermissionScope[] = [
+  "skills",
+  "preferences",
+  "goals",
+  "emotional_patterns",
+  "history",
+] as const;
+
+export type PermissionStatus = "pending" | "approved" | "denied" | "revoked";
+
+export interface PermissionGrant {
+  appId: string;
+  scope: PermissionScope;
+  status: PermissionStatus;
+  requestedAt: string;
+  resolvedAt?: string;
+  expiresAt?: string;
+}
+
+export interface AccessRequest {
+  appId: string;
+  appName?: string;
+  scopes: PermissionScope[];
+  reason?: string;
+}
+
 // --- Emotional context ---
 
 export type Sentiment =
@@ -74,5 +109,6 @@ export interface EmotionalSummary {
 export interface ContextOptions {
   maxLength?: number;
   include?: ("traits" | "emotions" | "history" | "goals")[];
+  scopes?: PermissionScope[];
   appId?: string;
 }
