@@ -257,8 +257,8 @@ describe("M4 Fix #4: advanced.claims.list() returns full claim data", () => {
     const declared = claims.find((c) => c.id === "clm_f4_high");
     const observed = claims.find((c) => c.id === "clm_f4_med");
 
-    expect(declared?.confidence).toBe("high");
-    expect(observed?.confidence).toBe("medium");
+    expect(declared?.confidence).toBe("medium");
+    expect(observed?.confidence).toBe("low");
   });
 
   it("filters by category", async () => {

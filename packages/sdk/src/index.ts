@@ -29,6 +29,7 @@ export type {
   Category,
   Sensitivity,
   Confidence,
+  MemoryProvenance,
   ContextItem,
   ContextResponse,
   ContextOptions,
