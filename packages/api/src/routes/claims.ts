@@ -4,19 +4,8 @@ import { ApiError, mapKernelDenyToApiError } from "../errors/api-error.js";
 import { authorize, filterClaimsBySensitivity, filterClaimsBySharingPolicy } from "@memory-layer/protocol/src/authorization/engine.js";
 import type { AuthorizationRequest } from "@memory-layer/protocol/src/authorization/types.js";
 import type { ClaimCategory, Sensitivity, UserMemoryAction, ClaimState } from "@memory-layer/protocol/src/memory/types.js";
+import { aggregateProvenance } from "@memory-layer/protocol/src/provenance/engine.js";
 import { checkRateLimit } from "../middleware/rate-limit.js";
-
-function stateToConfidence(state: ClaimState): "high" | "medium" | "low" {
-  switch (state) {
-    case "DECLARED":
-    case "SUPPORTED":
-      return "high";
-    case "OBSERVED":
-      return "medium";
-    default:
-      return "low";
-  }
-}
 
 export function makeClaimHandlers(ctx: AppContext) {
   return {
@@ -57,20 +46,31 @@ export function makeClaimHandlers(ctx: AppContext) {
       const sensFiltered = filterClaimsBySensitivity(claims, decision.effective_sensitivity_ceiling);
       const policyFiltered = filterClaimsBySharingPolicy(sensFiltered, auth.bindingId, decision.effective_sensitivity_ceiling);
 
+      const now = new Date().toISOString();
+      const evidenceResults = await Promise.all(
+        policyFiltered.map((claim) =>
+          ctx.stores.evidence.getEvidenceForClaim(auth.passportId, claim.id)
+        )
+      );
+
       return c.json({
         data: {
-          items: policyFiltered.map((claim) => ({
-            id: claim.id,
-            subject: claim.subject,
-            predicate: claim.predicate,
-            value: claim.value,
-            category: claim.category,
-            state: claim.state,
-            sensitivity: claim.sensitivity,
-            confidence_band: stateToConfidence(claim.state),
-            created_at: claim.created_at,
-            updated_at: claim.updated_at,
-          })),
+          items: policyFiltered.map((claim, i) => {
+            const prov = aggregateProvenance(claim, evidenceResults[i]!, now);
+            return {
+              id: claim.id,
+              subject: claim.subject,
+              predicate: claim.predicate,
+              value: claim.value,
+              category: claim.category,
+              state: claim.state,
+              sensitivity: claim.sensitivity,
+              confidence_band: prov.confidence_band,
+              provenance: prov,
+              created_at: claim.created_at,
+              updated_at: claim.updated_at,
+            };
+          }),
           limit,
           offset,
           total: policyFiltered.length,
@@ -118,6 +118,10 @@ export function makeClaimHandlers(ctx: AppContext) {
         throw new ApiError(404, "NOT_FOUND", "Claim not found", requestId);
       }
 
+      const evidence = await ctx.stores.evidence.getEvidenceForClaim(auth.passportId, claim.id);
+      const now = new Date().toISOString();
+      const provenance = aggregateProvenance(claim, evidence, now);
+
       return c.json({
         data: {
           id: claim.id,
@@ -129,6 +133,8 @@ export function makeClaimHandlers(ctx: AppContext) {
           state: claim.state,
           volatility: claim.volatility,
           sensitivity: claim.sensitivity,
+          confidence_band: provenance.confidence_band,
+          provenance,
           created_at: claim.created_at,
           updated_at: claim.updated_at,
           current_version_id: claim.current_version_id,

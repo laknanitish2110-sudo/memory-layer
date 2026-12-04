@@ -1,9 +1,12 @@
 import type {
   Claim,
   ClaimCategory,
+  Evidence,
   Sensitivity,
 } from "../memory/types.js";
 import { SENSITIVITY_ORDER } from "../memory/types.js";
+import { aggregateProvenance } from "../provenance/engine.js";
+import type { ClaimProvenance } from "../provenance/types.js";
 
 export interface ContextItem {
   claim_id: string;
@@ -11,6 +14,7 @@ export interface ContextItem {
   sensitivity: Sensitivity;
   summary: string;
   confidence_band: "high" | "medium" | "low";
+  provenance?: ClaimProvenance;
 }
 
 export interface ContextModel {
@@ -24,16 +28,35 @@ export type OutputValidationResult =
   | { status: "VALID" }
   | { status: "INVALID"; violation: string };
 
-export function synthesize(authorizedClaims: Claim[]): ContextItem[] {
+export function synthesize(
+  authorizedClaims: Claim[],
+  evidenceMap?: Map<string, Evidence[]>,
+  now?: string
+): ContextItem[] {
+  const timestamp = now ?? new Date().toISOString();
   return authorizedClaims
     .filter((c) => !c.deleted && c.state !== "EXPIRED")
-    .map((c) => ({
-      claim_id: c.id,
-      category: c.category,
-      sensitivity: c.sensitivity,
-      summary: `${c.subject} ${c.predicate} ${c.value}`,
-      confidence_band: stateToConfidence(c.state),
-    }));
+    .map((c) => {
+      const evidence = evidenceMap?.get(c.id);
+      if (evidence) {
+        const prov = aggregateProvenance(c, evidence, timestamp);
+        return {
+          claim_id: c.id,
+          category: c.category,
+          sensitivity: c.sensitivity,
+          summary: `${c.subject} ${c.predicate} ${c.value}`,
+          confidence_band: prov.confidence_band,
+          provenance: prov,
+        };
+      }
+      return {
+        claim_id: c.id,
+        category: c.category,
+        sensitivity: c.sensitivity,
+        summary: `${c.subject} ${c.predicate} ${c.value}`,
+        confidence_band: stateToConfidence(c.state),
+      };
+    });
 }
 
 export function validateOutput(

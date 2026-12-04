@@ -38,20 +38,27 @@ export function makeContextHandlers(ctx: AppContext) {
         decision,
         auth.passportId,
         ctx.stores.claims,
-        "v0.1.0"
+        "v0.1.0",
+        ctx.stores.evidence
       );
 
       if (result.validation.status === "INVALID") {
         throw new ApiError(500, "INTERNAL_ERROR", "Context validation failed", requestId);
       }
 
-      const responseItems = result.context.items.map((item) => ({
-        claim_id: item.claim_id,
-        category: item.category,
-        sensitivity: item.sensitivity,
-        summary: item.summary,
-        confidence_band: item.confidence_band,
-      }));
+      const responseItems = result.context.items.map((item) => {
+        const base: Record<string, unknown> = {
+          claim_id: item.claim_id,
+          category: item.category,
+          sensitivity: item.sensitivity,
+          summary: item.summary,
+          confidence_band: item.confidence_band,
+        };
+        if (item.provenance) {
+          base.provenance = item.provenance;
+        }
+        return base;
+      });
 
       return c.json({
         data: {

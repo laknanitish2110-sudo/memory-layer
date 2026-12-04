@@ -1,6 +1,6 @@
-import type { Claim, ClaimCategory, Sensitivity } from "../memory/types.js";
+import type { Claim, ClaimCategory, Evidence, Sensitivity } from "../memory/types.js";
 import type { AuthorizationDecision } from "../authorization/types.js";
-import type { ClaimStore } from "../memory/repository.js";
+import type { ClaimStore, EvidenceStore } from "../memory/repository.js";
 import {
   filterClaimsByCategory,
   filterClaimsBySensitivity,
@@ -23,7 +23,8 @@ export async function executeReadPipeline(
   auth: Extract<AuthorizationDecision, { decision: "ALLOW" }>,
   passportId: string,
   claimStore: ClaimStore,
-  policyVersion: string
+  policyVersion: string,
+  evidenceStore?: EvidenceStore
 ): Promise<ReadPipelineResult> {
   const allClaims = await claimStore.getClaims(passportId, {
     categories: auth.effective_categories,
@@ -42,8 +43,20 @@ export async function executeReadPipeline(
     auth.effective_sensitivity_ceiling
   );
 
-  const items = synthesize(byPolicy);
   const now = new Date().toISOString();
+
+  let evidenceMap: Map<string, Evidence[]> | undefined;
+  if (evidenceStore) {
+    evidenceMap = new Map();
+    const evidenceResults = await Promise.all(
+      byPolicy.map((c) => evidenceStore.getEvidenceForClaim(passportId, c.id))
+    );
+    for (let i = 0; i < byPolicy.length; i++) {
+      evidenceMap.set(byPolicy[i]!.id, evidenceResults[i]!);
+    }
+  }
+
+  const items = synthesize(byPolicy, evidenceMap, now);
 
   const context: ContextModel = {
     items,
