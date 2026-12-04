@@ -5,3 +5,4 @@ export * from "./credentials/index.js";
 export * from "./reconciliation/index.js";
 export * from "./context/index.js";
 export * from "./audit/index.js";
+export * from "./provenance/index.js";

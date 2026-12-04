@@ -123,9 +123,30 @@ export function createApp(options: CreateAppOptions): Hono {
     const auth = c.get("auth") as AppAuthContext;
     const rid = c.get("requestId");
     return c.json({
-      data: { id: auth.binding.id, status: auth.binding.status, revision: auth.binding.revision, current_grant_id: auth.binding.current_grant_id, created_at: auth.binding.created_at },
+      data: {
+        id: auth.binding.id,
+        status: auth.binding.status,
+        revision: auth.binding.revision,
+        current_grant_id: auth.binding.current_grant_id,
+        created_at: auth.binding.created_at,
+        grant: {
+          id: auth.grant.id,
+          capabilities: auth.grant.capabilities,
+          data_policy: auth.grant.data_policy,
+          active: auth.grant.active,
+        },
+      },
       meta: { request_id: rid, policy_version: "v0.1.0" },
     });
+  });
+
+  app.post("/v1/bindings/self/revoke", aAuth, async (c) => {
+    const auth = c.get("auth") as AppAuthContext;
+    const rid = c.get("requestId");
+    const now = ctx.now();
+    const updated = { ...auth.binding, status: "revoked" as const, revision: auth.binding.revision + 1, revoked_at: now };
+    await ctx.stores.bindings.updateBinding(updated);
+    return c.json({ data: { id: updated.id, status: updated.status, revision: updated.revision, revoked_at: updated.revoked_at }, meta: { request_id: rid, policy_version: "v0.1.0" } });
   });
 
   app.post("/v1/bindings/:id/revoke", uAuth, async (c) => {
@@ -201,6 +222,7 @@ export function createApp(options: CreateAppOptions): Hono {
 
   // ── Claims: GET = app auth, user actions = user auth ──
 
+  app.get("/v1/claims", aAuth, claims.list);
   app.get("/v1/claims/:id", aAuth, claims.get);
   app.post("/v1/claims/:id/confirm", uAuth, userClaims.confirm);
   app.post("/v1/claims/:id/correct", uAuth, userClaims.correct);

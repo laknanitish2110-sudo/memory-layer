@@ -3,11 +3,82 @@ import type { AppContext, AppAuthContext, UserAuthContext } from "../context.js"
 import { ApiError, mapKernelDenyToApiError } from "../errors/api-error.js";
 import { authorize, filterClaimsBySensitivity, filterClaimsBySharingPolicy } from "@memory-layer/protocol/src/authorization/engine.js";
 import type { AuthorizationRequest } from "@memory-layer/protocol/src/authorization/types.js";
-import type { ClaimCategory, Sensitivity, UserMemoryAction } from "@memory-layer/protocol/src/memory/types.js";
+import type { ClaimCategory, Sensitivity, UserMemoryAction, ClaimState } from "@memory-layer/protocol/src/memory/types.js";
+import { aggregateProvenance } from "@memory-layer/protocol/src/provenance/engine.js";
 import { checkRateLimit } from "../middleware/rate-limit.js";
 
 export function makeClaimHandlers(ctx: AppContext) {
   return {
+    list: async (c: Context) => {
+      const auth = c.get("auth") as AppAuthContext;
+      const requestId = c.get("requestId");
+
+      const authRequest: AuthorizationRequest = {
+        credential_id: `cred_${auth.bindingId}`,
+        binding_id: auth.bindingId,
+        binding_revision: auth.bindingRevision,
+        capability: "read_claims",
+        categories: auth.grant.data_policy.read.categories as ClaimCategory[],
+        max_sensitivity: auth.grant.data_policy.read.sensitivity_ceiling as Sensitivity,
+        purpose: null,
+      };
+
+      const decision = authorize(authRequest, auth.binding, auth.grant);
+      if (decision.decision === "DENY") {
+        throw mapKernelDenyToApiError(decision.reason, requestId);
+      }
+
+      const categoryParam = c.req.query("category");
+      const categories = categoryParam
+        ? (categoryParam.split(",") as ClaimCategory[]).filter((cat) => decision.effective_categories.includes(cat))
+        : decision.effective_categories;
+
+      const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10) || 50, 200);
+      const offset = parseInt(c.req.query("offset") ?? "0", 10) || 0;
+
+      const claims = await ctx.stores.claims.getClaims(auth.passportId, {
+        categories,
+        sensitivity_ceiling: decision.effective_sensitivity_ceiling,
+        limit,
+        offset,
+      });
+
+      const sensFiltered = filterClaimsBySensitivity(claims, decision.effective_sensitivity_ceiling);
+      const policyFiltered = filterClaimsBySharingPolicy(sensFiltered, auth.bindingId, decision.effective_sensitivity_ceiling);
+
+      const now = new Date().toISOString();
+      const evidenceResults = await Promise.all(
+        policyFiltered.map((claim) =>
+          ctx.stores.evidence.getEvidenceForClaim(auth.passportId, claim.id)
+        )
+      );
+
+      return c.json({
+        data: {
+          items: policyFiltered.map((claim, i) => {
+            const prov = aggregateProvenance(claim, evidenceResults[i]!, now);
+            return {
+              id: claim.id,
+              subject: claim.subject,
+              predicate: claim.predicate,
+              value: claim.value,
+              category: claim.category,
+              state: claim.state,
+              sensitivity: claim.sensitivity,
+              confidence_band: prov.confidence_band,
+              provenance: prov,
+              created_at: claim.created_at,
+              updated_at: claim.updated_at,
+            };
+          }),
+          limit,
+          offset,
+          total: policyFiltered.length,
+        },
+        meta: { request_id: requestId, policy_version: "v0.1.0" },
+      });
+    },
+
     get: async (c: Context) => {
       const auth = c.get("auth") as AppAuthContext;
       const requestId = c.get("requestId");
@@ -47,6 +118,10 @@ export function makeClaimHandlers(ctx: AppContext) {
         throw new ApiError(404, "NOT_FOUND", "Claim not found", requestId);
       }
 
+      const evidence = await ctx.stores.evidence.getEvidenceForClaim(auth.passportId, claim.id);
+      const now = new Date().toISOString();
+      const provenance = aggregateProvenance(claim, evidence, now);
+
       return c.json({
         data: {
           id: claim.id,
@@ -58,6 +133,8 @@ export function makeClaimHandlers(ctx: AppContext) {
           state: claim.state,
           volatility: claim.volatility,
           sensitivity: claim.sensitivity,
+          confidence_band: provenance.confidence_band,
+          provenance,
           created_at: claim.created_at,
           updated_at: claim.updated_at,
           current_version_id: claim.current_version_id,

@@ -48,6 +48,17 @@ export type Sensitivity = "public" | "personal" | "sensitive" | "restricted";
 
 export type Confidence = "high" | "medium" | "low";
 
+/** Computed provenance for a claim — where it came from and how confident we are. */
+export interface MemoryProvenance {
+  sourceApps: string[];
+  firstObservedAt: string | null;
+  lastObservedAt: string | null;
+  observationCount: number;
+  confidenceScore: number;
+  confidenceBand: Confidence;
+  algorithmVersion: string;
+}
+
 /** A single piece of context the AI application can use. */
 export interface ContextItem {
   id: string;
@@ -55,6 +66,7 @@ export interface ContextItem {
   sensitivity: Sensitivity;
   summary: string;
   confidence: Confidence;
+  provenance?: MemoryProvenance;
 }
 
 /** Result from memory.context(). */
@@ -175,6 +187,7 @@ export interface ClaimSummary {
   state: string;
   sensitivity: Sensitivity;
   confidence: Confidence;
+  provenance?: MemoryProvenance;
   createdAt: string;
   updatedAt: string;
 }

@@ -14,6 +14,7 @@ import type {
   Grant,
   ClaimSummary,
   Category,
+  MemoryProvenance,
 } from "./types.js";
 import { MemoryValidationError, MemoryAuthError, MemoryPermissionError } from "./errors.js";
 import { request, type HttpConfig } from "./http.js";
@@ -34,6 +35,28 @@ function validateId(id: string, name: string): void {
       suggestion: `Check that the ${name} is a valid identifier.`,
     });
   }
+}
+
+interface ApiProvenance {
+  source_app_ids: string[];
+  first_observed_at: string | null;
+  last_observed_at: string | null;
+  observation_count: number;
+  confidence_score: number;
+  confidence_band: string;
+  algorithm_version: string;
+}
+
+function mapProvenance(p: ApiProvenance): MemoryProvenance {
+  return {
+    sourceApps: p.source_app_ids,
+    firstObservedAt: p.first_observed_at,
+    lastObservedAt: p.last_observed_at,
+    observationCount: p.observation_count,
+    confidenceScore: p.confidence_score,
+    confidenceBand: p.confidence_band as MemoryProvenance["confidenceBand"],
+    algorithmVersion: p.algorithm_version,
+  };
 }
 
 /**
@@ -105,18 +128,25 @@ export class MemoryLayer implements MemoryClient {
         sensitivity: string;
         summary: string;
         confidence_band: string;
+        provenance?: ApiProvenance;
       }>;
       generated_at: string;
     }>(this.http, "GET", "/v1/context", undefined, query);
 
     return {
-      items: res.data.items.map((item) => ({
-        id: item.claim_id,
-        category: item.category,
-        sensitivity: item.sensitivity as ContextResponse["items"][0]["sensitivity"],
-        summary: item.summary,
-        confidence: item.confidence_band as ContextResponse["items"][0]["confidence"],
-      })),
+      items: res.data.items.map((item) => {
+        const mapped: ContextResponse["items"][0] = {
+          id: item.claim_id,
+          category: item.category,
+          sensitivity: item.sensitivity as ContextResponse["items"][0]["sensitivity"],
+          summary: item.summary,
+          confidence: item.confidence_band as ContextResponse["items"][0]["confidence"],
+        };
+        if (item.provenance) {
+          mapped.provenance = mapProvenance(item.provenance);
+        }
+        return mapped;
+      }),
       generatedAt: res.data.generated_at,
     };
   }
@@ -176,6 +206,18 @@ export class MemoryLayer implements MemoryClient {
   }
 
   async recall(options?: RecallOptions): Promise<ContextResponse> {
+    if (options?.query) {
+      throw new MemoryValidationError({
+        message: "Free-text query is not yet supported by the Memory Layer API.",
+        suggestion: "Use categories to filter results, or retrieve all context and filter client-side.",
+      });
+    }
+    if (options?.limit !== undefined) {
+      throw new MemoryValidationError({
+        message: "Limit is not yet supported for recall. The API returns all matching context items.",
+        suggestion: "Use categories to narrow results.",
+      });
+    }
     return this.context({
       categories: options?.categories,
     });
@@ -190,14 +232,24 @@ export class MemoryLayer implements MemoryClient {
           id: string;
           status: string;
           current_grant_id: string;
+          grant?: {
+            id: string;
+            capabilities: string[];
+            data_policy: {
+              read: { categories: string[]; sensitivity_ceiling: string };
+              write: { categories: string[] };
+            };
+            active: boolean;
+          };
         }>(this.http, "GET", "/v1/bindings");
 
+        const grant = res.data.grant;
         return {
-          connected: true,
-          capabilities: ["read_context"],
-          readCategories: ["skills"],
-          writeCategories: [],
-          sensitivityCeiling: "personal",
+          connected: res.data.status === "active",
+          capabilities: (grant?.capabilities ?? []) as PermissionStatus["capabilities"],
+          readCategories: (grant?.data_policy?.read?.categories ?? []) as Category[],
+          writeCategories: (grant?.data_policy?.write?.categories ?? []) as Category[],
+          sensitivityCeiling: (grant?.data_policy?.read?.sensitivity_ceiling ?? "public") as PermissionStatus["sensitivityCeiling"],
         };
       } catch (err) {
         if (err instanceof MemoryAuthError || err instanceof MemoryPermissionError) {
@@ -247,12 +299,7 @@ export class MemoryLayer implements MemoryClient {
     },
 
     revoke: async (): Promise<void> => {
-      const bindingRes = await request<{ id: string }>(
-        this.http, "GET", "/v1/bindings"
-      );
-      await request(
-        this.http, "POST", `/v1/bindings/${encodeURIComponent(bindingRes.data.id)}/revoke`, {}
-      );
+      await request(this.http, "POST", "/v1/bindings/self/revoke", {});
     },
   };
 
@@ -292,15 +339,17 @@ export class MemoryLayer implements MemoryClient {
         };
       },
       list: async (): Promise<Binding[]> => {
-        const res = await request<{
-          id: string; passport_id?: string; status: string; created_at: string;
-        }>(this.http, "GET", "/v1/bindings");
-        return [{
-          id: res.data.id,
-          passportId: res.data.passport_id ?? "",
-          status: res.data.status as Binding["status"],
-          createdAt: res.data.created_at,
-        }];
+        const res = await request<
+          | { id: string; passport_id?: string; status: string; created_at: string }
+          | Array<{ id: string; passport_id?: string; status: string; created_at: string }>
+        >(this.http, "GET", "/v1/bindings");
+        const items = Array.isArray(res.data) ? res.data : [res.data];
+        return items.map((b) => ({
+          id: b.id,
+          passportId: b.passport_id ?? "",
+          status: b.status as Binding["status"],
+          createdAt: b.created_at,
+        }));
       },
     },
 
@@ -333,10 +382,11 @@ export class MemoryLayer implements MemoryClient {
         const res = await request<{
           id: string; category: string; subject: string; predicate: string;
           value: string; state: string; sensitivity: string;
-          confidence_band?: string; created_at: string; updated_at: string;
+          confidence_band?: string; provenance?: ApiProvenance;
+          created_at: string; updated_at: string;
         }>(this.http, "GET", `/v1/claims/${encodeURIComponent(id)}`);
         const c = res.data;
-        return {
+        const summary: ClaimSummary = {
           id: c.id,
           category: c.category as Category,
           subject: c.subject,
@@ -348,23 +398,42 @@ export class MemoryLayer implements MemoryClient {
           createdAt: c.created_at,
           updatedAt: c.updated_at,
         };
+        if (c.provenance) {
+          summary.provenance = mapProvenance(c.provenance);
+        }
+        return summary;
       },
       list: async (options?: { category?: Category }): Promise<ClaimSummary[]> => {
-        const ctx = await this.context({
-          categories: options?.category ? [options.category] : undefined,
+        const query: Record<string, string> = {};
+        if (options?.category) {
+          query.category = options.category;
+        }
+        const res = await request<{
+          items: Array<{
+            id: string; category: string; subject: string; predicate: string;
+            value: string; state: string; sensitivity: string;
+            confidence_band?: string; provenance?: ApiProvenance;
+            created_at: string; updated_at: string;
+          }>;
+        }>(this.http, "GET", "/v1/claims", undefined, query);
+        return res.data.items.map((c) => {
+          const summary: ClaimSummary = {
+            id: c.id,
+            category: c.category as Category,
+            subject: c.subject,
+            predicate: c.predicate,
+            value: c.value,
+            state: c.state,
+            sensitivity: c.sensitivity as ClaimSummary["sensitivity"],
+            confidence: (c.confidence_band ?? "medium") as ClaimSummary["confidence"],
+            createdAt: c.created_at,
+            updatedAt: c.updated_at,
+          };
+          if (c.provenance) {
+            summary.provenance = mapProvenance(c.provenance);
+          }
+          return summary;
         });
-        return ctx.items.map((item) => ({
-          id: item.id,
-          category: item.category,
-          subject: "",
-          predicate: "",
-          value: "",
-          state: "",
-          sensitivity: item.sensitivity,
-          confidence: item.confidence,
-          createdAt: "",
-          updatedAt: "",
-        }));
       },
       confirm: async (id: string): Promise<void> => {
         validateId(id, "claim ID");
